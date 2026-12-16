@@ -20,9 +20,16 @@ namespace DataTypes.Techniques
         {
             int[] lineMasks = new int[9];
             int[] baseLines = new int[9];
+            List<int> fins = finned ? new List<int>(9) : null; // Claude: Shared by every cover combination below, since most are thrown away
 
-            for (int valueIndex = 0; valueIndex < 9; ++valueIndex)
+            for (int valueIndex = 0; valueIndex < 9; MarkNothingFound(technique, valueIndex++)) // Claude: Was ++valueIndex. Runs on continue too, but not when something was found
             {
+                // Claude: Nothing can have changed for this Value since this technique last came up empty on it
+                if (IsUnchangedSinceNothingFound(technique, valueIndex))
+                {
+                    continue;
+                }
+
                 int valueMask = 1 << valueIndex;
 
                 // Claude: Orientation 0 uses rows as the base lines and columns as the cover lines; orientation 1 is the reverse
@@ -82,7 +89,7 @@ namespace DataTypes.Techniques
                             }
 
                             // Claude: Find the fins and make sure they all share a square
-                            List<int> fins = new List<int>();
+                            fins.Clear(); // Claude: Was a new List for every cover combination
                             int finSquare = -1;
                             for (int index = 0; index < size; ++index)
                             {

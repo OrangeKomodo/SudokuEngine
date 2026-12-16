@@ -26,6 +26,15 @@ namespace DataTypes.Techniques
         private readonly int[][] _peers = new int[81][]; // Claude: The 20 Cells each Cell shares an Area with
         private readonly TechniqueFinder[] _orderedFinders;
 
+        // Claude: Where each Value can still go, as 81 bits split across two longs, taken at the start of each search
+        private readonly ulong[] _valuePositionsLow = new ulong[9];
+        private readonly ulong[] _valuePositionsHigh = new ulong[9];
+
+        // Claude: For techniques that look at one Value at a time, where that Value could go the last time the technique found
+        // Claude: nothing for it. If nothing has moved since, searching again would find nothing again, so it can be skipped.
+        private readonly ulong[,] _nothingFoundLow = new ulong[(int)Technique.None + 1, 9];
+        private readonly ulong[,] _nothingFoundHigh = new ulong[(int)Technique.None + 1, 9];
+
         #endregion
 
         #region Constructor
@@ -105,6 +114,8 @@ namespace DataTypes.Techniques
         // Claude: Tries each technique from easiest to hardest, stopping at the first one that changes the Puzzle
         public bool TryNextTechnique()
         {
+            UpdateValuePositions();
+
             for (int finderIndex = 0; finderIndex < _orderedFinders.Length; ++finderIndex)
             {
                 if (_orderedFinders[finderIndex]())
@@ -119,6 +130,42 @@ namespace DataTypes.Techniques
         #endregion
 
         #region Helper Functions
+
+        // Claude: Records where each Value can go. Nothing changes during a search until a technique succeeds, which ends the search.
+        private void UpdateValuePositions()
+        {
+            System.Array.Clear(_valuePositionsLow, 0, 9);
+            System.Array.Clear(_valuePositionsHigh, 0, 9);
+
+            for (int cellIndex = 0; cellIndex < 81; ++cellIndex)
+            {
+                int candidates = Candidates(cellIndex);
+                ulong[] half = cellIndex < 64 ? _valuePositionsLow : _valuePositionsHigh;
+                ulong cellBit = 1UL << (cellIndex & 63);
+
+                for (int valueIndex = 0; valueIndex < 9; ++valueIndex)
+                {
+                    if ((candidates & (1 << valueIndex)) != 0)
+                    {
+                        half[valueIndex] |= cellBit;
+                    }
+                }
+            }
+        }
+
+        // Claude: Whether this Value's positions are the same as when this technique last found nothing for it.
+        // Claude: (A Value with no positions left starts out matching, which is fine, since there's nothing to find for it.)
+        private bool IsUnchangedSinceNothingFound(Technique technique, int valueIndex)
+        {
+            return _nothingFoundLow[(int)technique, valueIndex] == _valuePositionsLow[valueIndex] &&
+                   _nothingFoundHigh[(int)technique, valueIndex] == _valuePositionsHigh[valueIndex];
+        }
+
+        private void MarkNothingFound(Technique technique, int valueIndex)
+        {
+            _nothingFoundLow[(int)technique, valueIndex] = _valuePositionsLow[valueIndex];
+            _nothingFoundHigh[(int)technique, valueIndex] = _valuePositionsHigh[valueIndex];
+        }
 
         // Claude: A Cell's possibilities, or 0 once it's solved, so solved Cells never take part in a pattern
         private int Candidates(int cellIndex)

@@ -26,37 +26,35 @@ namespace DataTypes.Techniques
                     {
                         for (int columnB = columnA + 1; columnB < 9; ++columnB)
                         {
+                            // Claude: The rectangle has to span exactly two squares, which means the rows share a band of squares
+                            // Claude: or the columns do, but not both. (Was a count of the corners' distinct squares, which is slower.)
+                            if ((rowA / 3 == rowB / 3) == (columnA / 3 == columnB / 3))
+                            {
+                                continue;
+                            }
+
                             corners[0] = CellAt(rowA, columnA);
                             corners[1] = CellAt(rowA, columnB);
                             corners[2] = CellAt(rowB, columnA);
                             corners[3] = CellAt(rowB, columnB);
 
-                            // Claude: The rectangle has to span exactly two squares
-                            int squareCount = 1;
-                            for (int index = 1; index < 4; ++index)
-                            {
-                                bool newSquare = true;
-                                for (int previous = 0; previous < index; ++previous)
-                                {
-                                    newSquare &= SquareOf(corners[index]) != SquareOf(corners[previous]);
-                                }
-
-                                squareCount += newSquare ? 1 : 0;
-                            }
-
-                            if (squareCount != 2)
-                            {
-                                continue;
-                            }
-
                             int common = Util.AllValuesMask;
+                            int twoValueCornerCount = 0;
                             for (int index = 0; index < 4; ++index)
                             {
-                                common &= Candidates(corners[index]);
+                                int candidates = Candidates(corners[index]);
+                                common &= candidates;
+                                twoValueCornerCount += Util.MaskCount(candidates) == 2 ? 1 : 0;
                             }
 
                             // Claude: Every corner has to be unsolved and share at least two Values
                             if (Util.MaskCount(common) < 2)
+                            {
+                                continue;
+                            }
+
+                            // Claude: Every type needs at least two corners that are exactly {X, Y}, so skip the rest early
+                            if (twoValueCornerCount < 2)
                             {
                                 continue;
                             }

@@ -22,6 +22,14 @@ namespace DataTypes.Techniques
         private const int MaxChainLinks = 15; // Claude: Keeps the search quick, and longer chains are rarely needed
         private const int NodeCount = 81 * 9;
 
+        // Claude: Reused by every chain search instead of made fresh each time
+        private readonly int[] _chainParents = new int[NodeCount * 2];
+        private readonly int[] _chainDepths = new int[NodeCount * 2];
+        private readonly int[] _chainVisited = new int[NodeCount * 2];
+        private readonly int[] _chainQueue = new int[NodeCount * 2];
+        private readonly List<int> _chainWeakLinks = new List<int>(28);
+        private int _chainStamp;
+
         private bool FindXChain() => FindChain(ChainMode.XChain, Technique.XChain);
         private bool FindXYChain() => FindChain(ChainMode.XYChain, Technique.XYChain);
         private bool FindAlternatingInferenceChain() => FindChain(ChainMode.Alternating, Technique.AlternatingInferenceChain);
@@ -31,25 +39,39 @@ namespace DataTypes.Techniques
 
         private bool FindChain(ChainMode mode, Technique technique)
         {
+            // Claude: X-Chains stay on one Value, so a Value whose positions haven't moved since the last empty search can be skipped
+            bool skipsUnchangedValues = mode == ChainMode.XChain;
+            if (skipsUnchangedValues)
+            {
+                bool anyChanged = false;
+                for (int valueIndex = 0; valueIndex < 9 && !anyChanged; ++valueIndex)
+                {
+                    anyChanged = !IsUnchangedSinceNothingFound(technique, valueIndex);
+                }
+
+                if (!anyChanged)
+                {
+                    return false;
+                }
+            }
+
             List<int>[] strongLinks = BuildStrongLinks(mode);
 
             // Claude: Breadth-first search over (node, arrived by strong link?) states, so the shortest chain from each start is found first
-            int stateCount = NodeCount * 2;
-            int[] parents = new int[stateCount];
-            int[] depths = new int[stateCount];
-            int[] visited = new int[stateCount];
-            int[] queue = new int[stateCount];
-            List<int> weakLinks = new List<int>(28);
-            int stamp = 0;
+            int[] parents = _chainParents; // Claude: These were new arrays every search
+            int[] depths = _chainDepths;
+            int[] visited = _chainVisited;
+            int[] queue = _chainQueue;
+            List<int> weakLinks = _chainWeakLinks;
 
             for (int start = 0; start < NodeCount; ++start)
             {
-                if (strongLinks[start] == null)
+                if (strongLinks[start] == null || (skipsUnchangedValues && IsUnchangedSinceNothingFound(technique, NodeValue(start)))) // Claude: Added the unchanged Value check
                 {
                     continue;
                 }
 
-                ++stamp;
+                int stamp = ++_chainStamp; // Claude: Was ++stamp, but the stamp now lasts between searches so the arrays never need clearing
                 int head = 0;
                 int tail = 0;
                 int startState = start * 2;
@@ -122,12 +144,23 @@ namespace DataTypes.Techniques
                 }
             }
 
+            // Claude: Every Value came up empty, so remember where they all were
+            if (skipsUnchangedValues)
+            {
+                for (int valueIndex = 0; valueIndex < 9; ++valueIndex)
+                {
+                    MarkNothingFound(technique, valueIndex);
+                }
+            }
+
             return false;
         }
 
         private List<int>[] BuildStrongLinks(ChainMode mode)
         {
             List<int>[] strongLinks = new List<int>[NodeCount];
+
+            CellArea[] areas = new CellArea[3];
 
             for (int cellIndex = 0; cellIndex < 81; ++cellIndex)
             {
@@ -152,7 +185,9 @@ namespace DataTypes.Techniques
                 }
 
                 Cell cell = _cells[cellIndex];
-                CellArea[] areas = { cell.RowCellArea, cell.ColumnCellArea, cell.TwoDimensionalCellArea };
+                areas[0] = cell.RowCellArea; // Claude: Was a new array for every Cell
+                areas[1] = cell.ColumnCellArea;
+                areas[2] = cell.TwoDimensionalCellArea;
 
                 for (int valueIndex = 0; valueIndex < 9; ++valueIndex)
                 {

@@ -45,8 +45,14 @@ namespace DataTypes.Techniques
         // Claude: Only one base Cell can be the Value, so one of the tops has to be, and anything that sees both tops can't.
         private bool FindSkyscraper()
         {
-            for (int valueIndex = 0; valueIndex < 9; ++valueIndex)
+            for (int valueIndex = 0; valueIndex < 9; MarkNothingFound(Technique.Skyscraper, valueIndex++)) // Claude: Was ++valueIndex. Runs on continue too, but not when something was found
             {
+                // Claude: Nothing can have changed for this Value since this technique last came up empty on it
+                if (IsUnchangedSinceNothingFound(Technique.Skyscraper, valueIndex))
+                {
+                    continue;
+                }
+
                 int valueMask = 1 << valueIndex;
                 List<ConjugatePair> pairs = GetConjugatePairs(valueMask);
 
@@ -108,8 +114,14 @@ namespace DataTypes.Techniques
         // Claude: so one of the far ends has to be, and anything that sees both far ends can't.
         private bool FindTwoStringKite()
         {
-            for (int valueIndex = 0; valueIndex < 9; ++valueIndex)
+            for (int valueIndex = 0; valueIndex < 9; MarkNothingFound(Technique.TwoStringKite, valueIndex++)) // Claude: Was ++valueIndex. Runs on continue too, but not when something was found
             {
+                // Claude: Nothing can have changed for this Value since this technique last came up empty on it
+                if (IsUnchangedSinceNothingFound(Technique.TwoStringKite, valueIndex))
+                {
+                    continue;
+                }
+
                 int valueMask = 1 << valueIndex;
                 List<ConjugatePair> pairs = GetConjugatePairs(valueMask);
 
@@ -164,8 +176,14 @@ namespace DataTypes.Techniques
         // Claude: meets the cross's column (or row) can't be the Value, since either way the square would run out of places for it.
         private bool FindEmptyRectangle()
         {
-            for (int valueIndex = 0; valueIndex < 9; ++valueIndex)
+            for (int valueIndex = 0; valueIndex < 9; MarkNothingFound(Technique.EmptyRectangle, valueIndex++)) // Claude: Was ++valueIndex. Runs on continue too, but not when something was found
             {
+                // Claude: Nothing can have changed for this Value since this technique last came up empty on it
+                if (IsUnchangedSinceNothingFound(Technique.EmptyRectangle, valueIndex))
+                {
+                    continue;
+                }
+
                 int valueMask = 1 << valueIndex;
                 List<ConjugatePair> pairs = null;
 
@@ -305,8 +323,14 @@ namespace DataTypes.Techniques
             List<int> component = new List<int>();
             Queue<int> queue = new Queue<int>();
 
-            for (int valueIndex = 0; valueIndex < 9; ++valueIndex)
+            for (int valueIndex = 0; valueIndex < 9; MarkNothingFound(Technique.SimpleColoring, valueIndex++)) // Claude: Was ++valueIndex. Runs on continue too, but not when something was found
             {
+                // Claude: Nothing can have changed for this Value since this technique last came up empty on it
+                if (IsUnchangedSinceNothingFound(Technique.SimpleColoring, valueIndex))
+                {
+                    continue;
+                }
+
                 int valueMask = 1 << valueIndex;
                 List<ConjugatePair> pairs = GetConjugatePairs(valueMask);
 

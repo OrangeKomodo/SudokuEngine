@@ -55,7 +55,8 @@ namespace DataTypes.Techniques
                     continue;
                 }
 
-                if (valueMask != _solution[bestCell] && !GuessHasSolution(bestCell, valueMask))
+                // Claude: With only one solution, any other Value is sure to fail, so only search when there might be more
+                if (valueMask != _solution[bestCell] && (_solutionCount == 1 || !GuessHasSolution(bestCell, valueMask)))
                 {
                     _logNote?.Invoke($"Guessed {ValueNumber(valueMask)} at {Location(bestCell)} (Brute Force), but it led to a contradiction, so it can't go there");
                     continue;
