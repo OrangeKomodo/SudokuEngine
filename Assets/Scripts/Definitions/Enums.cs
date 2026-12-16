@@ -7,8 +7,8 @@ namespace Definitions
         FindSingles,
         FindPointers,
         GenerateGroups,
-        FindXWings,
-        // ...
+        FindAdvanced, // Claude: Replaces FindXWings. X-Wings and every technique past Groups are tried here, easiest first
+        BruteForce, // Claude: Trial and error, only once no logical technique can make progress
         Finished
     }
 
@@ -48,7 +48,9 @@ namespace Definitions
         NakedGroup,
         HiddenGroup,
         XWingGroup,
-        GroupResolution // Claude: A Cell solved because its Group noticed it only had one possibility left
+        GroupResolution, // Claude: A Cell solved because its Group noticed it only had one possibility left
+        AdvancedTechnique, // Claude: Eliminations from any technique past Groups (see Technique)
+        BruteForce // Claude: A Cell set by trial and error
     }
 
     public enum Index

@@ -10,11 +10,18 @@ namespace Definitions
         public static Color UncertainCharColor = new Color(0.8f, 0.8f, 0.8f, 1f);
 
         // Claude: Colors for the solve log, one per kind of search (Unity's Console reads these as rich text)
-        public const string SinglesLogColor = "#3A9AD9";
-        public const string PointersLogColor = "#D9901A";
-        public const string GroupsLogColor = "#3AAA5C";
-        public const string GroupResolutionLogColor = "#B565D9";
-        public const string GeneralLogColor = "#8C8C8C";
+        // Claude: Ordered from soft, cool colors for the easiest searches to strong, hot colors for the hardest
+        public const string SinglesLogColor = "#7FB8E6"; // Claude: Soft blue
+        public const string PointersLogColor = "#5FC9A2"; // Claude: Soft teal
+        public const string GroupsLogColor = "#A3CC52"; // Claude: Soft green
+        public const string GroupResolutionLogColor = "#9C92E0"; // Claude: Soft violet (these are Naked Singles, so just as soft)
+        public const string GeneralLogColor = "#9A9A9A"; // Claude: Neutral gray for anything that isn't a technique
+        public const string FishLogColor = "#E8D234"; // Claude: Yellow. X-Wing, Swordfish, Jellyfish, and their finned versions
+        public const string WingsLogColor = "#F59A23"; // Claude: Amber. XY-Wing, XYZ-Wing, W-Wing
+        public const string SingleDigitLogColor = "#F0B429"; // Claude: Gold. Skyscraper, 2-String Kite, Empty Rectangle, Simple Coloring
+        public const string UniquenessLogColor = "#EE7A1E"; // Claude: Orange. Unique Rectangles and BUG+1
+        public const string ChainsLogColor = "#E2452B"; // Claude: Red-orange. X-Chains, XY-Chains, and Alternating Inference Chains
+        public const string BruteForceLogColor = "#FF1A40"; // Claude: Vivid crimson. Trial and error
 
         // Claude: Possibilities, Values, and Locations are now stored as 9-bit masks instead of bool[9].
         // Claude: Bit 0 is Value One (or the first Cell of an Area), up to bit 8 for Value Nine (or the ninth Cell).

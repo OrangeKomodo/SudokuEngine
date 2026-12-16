@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using DataTypes.Deductions;
+using DataTypes.Techniques; // Claude
 using Definitions;
 using UnityEngine;
 
@@ -28,6 +29,9 @@ namespace DataTypes
         private Dictionary<string, bool> _pointers = new Dictionary<string, bool>(); // This will be something more later
         private int _stepCount = 0;
         private StringBuilder _solveLog = new StringBuilder(); // Claude: Collects the whole solve so it can be sent to the Console in one Debug.Log
+        private AdvancedTechniques _advancedTechniques; // Claude: Every technique past Groups. Only created if a solve gets that far
+        private DifficultyRating _difficulty = new DifficultyRating(); // Claude: Tracks which techniques the solve needed
+        private bool _multipleSolutionsLogged = false; // Claude: So the brute force only warns about multiple solutions once
     
         #endregion
     
@@ -35,6 +39,7 @@ namespace DataTypes
 
         public PuzzleState State => _state;
         public Cell[] Cells => _cells;
+        public DifficultyRating Difficulty => _difficulty; // Claude
     
         #endregion
     
@@ -119,10 +124,13 @@ namespace DataTypes
         
         #region Solve Puzzle Functions
     
+        private const int MaxPassCount = 1000; // Claude: Each advanced step goes back to the singles, so long solves take many passes
+
         public bool SolvePuzzle()
         {
             int passCount = 0;
             _solveLog.Clear(); // Claude
+            _difficulty.Reset(); // Claude
 
             do
             {
@@ -143,7 +151,11 @@ namespace DataTypes
                     case PuzzleState.GenerateGroups:
                         SolvePuzzle_GenerateGroups();
                         break;
-                    case PuzzleState.FindXWings:
+                    case PuzzleState.FindAdvanced: // Claude: Replaces FindXWings
+                        SolvePuzzle_FindAdvanced();
+                        break;
+                    case PuzzleState.BruteForce: // Claude
+                        SolvePuzzle_BruteForce();
                         break;
                     case PuzzleState.Finished:
                         break;
@@ -158,13 +170,17 @@ namespace DataTypes
                     _state = PuzzleState.Finished;
                 }
 
-            } while (_state != PuzzleState.Finished && passCount < 100);
+            } while (_state != PuzzleState.Finished && passCount < MaxPassCount); // Claude: Was 100, which a long diabolical solve can legitimately pass
 
             // Claude: Send the whole solve to the Console at once. The first line is a summary, since that's what the Console's list shows
             bool isSolved = CheckSolved();
-            Debug.Log($"Puzzle {(isSolved ? "Solved" : "Unsolved")}: {_stepCount} steps over {passCount} passes\n{_solveLog}");
+            AppendToSolveLog(_difficulty.GetBreakdown(), Util.GeneralLogColor);
+            string difficulty = isSolved
+                ? $"Difficulty {_difficulty.Score:0.0}/10 ({_difficulty.Label}), hardest technique: {TechniqueDefinitions.GetName(_difficulty.HardestTechnique)}"
+                : "Difficulty unrated, since it couldn't be solved";
+            Debug.Log($"Puzzle {(isSolved ? "Solved" : "Unsolved")}: {_stepCount} steps over {passCount} passes. {difficulty}\n{_solveLog}");
 
-            if (passCount >= 100)
+            if (passCount >= MaxPassCount) // Claude
             {
                 Debug.LogError("Infinite Loop Detected. This should not happen!");
             }
@@ -183,8 +199,12 @@ namespace DataTypes
                 _twoDimensionalAreas[tdaIndex].FindSinglesInArea(_implementDeduction);
             }
 
-            // Claude: Removed the early returns between each search. Everything found has already been implemented,
-            // Claude: so the next search works with up-to-date information and there's no need to start the pass over.
+            // Claude: Brought back the early returns, so easier singles are always used first. Without them, the solve would use
+            // Claude: harder singles a puzzle didn't actually need, and its difficulty would be rated too high.
+            if (_deductionUtilized)
+            {
+                return;
+            }
 
             // Check rows for single instances of Values
             for (int rowIndex = 0; rowIndex < _rows.Length; ++rowIndex)
@@ -196,6 +216,12 @@ namespace DataTypes
             for (int columnIndex = 0; columnIndex < _columns.Length; ++columnIndex)
             {
                 _columns[columnIndex].FindSinglesInArea(_implementDeduction);
+            }
+
+            // Claude: Rows and columns are rated the same, so they share one early return
+            if (_deductionUtilized)
+            {
+                return;
             }
 
             // Check for cells with only one possible Value
@@ -271,7 +297,43 @@ namespace DataTypes
             }
             
             // If no deductions could be found, move on to the next method
-            //_state = PuzzleState.FindXWings;
+            _state = PuzzleState.FindAdvanced; // Claude: Was Finished
+        }
+
+        // Claude: Tries every technique past Groups from easiest to hardest, going back to basics as soon as one makes a change
+        private void SolvePuzzle_FindAdvanced()
+        {
+            _advancedTechniques ??= new AdvancedTechniques(_rows, _columns, _twoDimensionalAreas, _cells, TryImplementDeduction, note => AppendToSolveLog(note, Util.BruteForceLogColor));
+
+            if (_advancedTechniques.TryNextTechnique())
+            {
+                _state = PuzzleState.FindSingles;
+                return;
+            }
+
+            _state = PuzzleState.BruteForce;
+        }
+
+        // Claude: The last resort. Places one Cell by trial and error, then goes back to the logical techniques
+        private void SolvePuzzle_BruteForce()
+        {
+            _advancedTechniques ??= new AdvancedTechniques(_rows, _columns, _twoDimensionalAreas, _cells, TryImplementDeduction, note => AppendToSolveLog(note, Util.BruteForceLogColor));
+
+            bool placed = _advancedTechniques.TryBruteForce();
+
+            if (_advancedTechniques.SolutionCount > 1 && !_multipleSolutionsLogged)
+            {
+                AppendToSolveLog("Warning: This puzzle has more than one solution, so the uniqueness techniques may not hold. One of the solutions was picked.", Util.BruteForceLogColor);
+                _multipleSolutionsLogged = true;
+            }
+
+            if (placed)
+            {
+                _state = PuzzleState.FindSingles;
+                return;
+            }
+
+            AppendToSolveLog("No solution exists for this puzzle from here, so it can't be finished.", Util.BruteForceLogColor);
             _state = PuzzleState.Finished;
         }
 
@@ -308,10 +370,17 @@ namespace DataTypes
                         SingleDeduction singleDeduction => ImplementDeduction_Single(singleDeduction),
                         PointerDeduction pointerDeduction => ImplementDeduction_Pointer(pointerDeduction),
                         GroupDeduction groupDeduction => ImplementDeduction_Group(groupDeduction),
+                        EliminationDeduction eliminationDeduction => ImplementDeduction_Elimination(eliminationDeduction), // Claude
                         _ => throw new ArgumentOutOfRangeException()
                     };
 
                     _deductionUtilized |= changeOccurred;
+
+                    // Claude: Only Deductions that actually changed something count toward the difficulty
+                    if (changeOccurred)
+                    {
+                        _difficulty.Record(DifficultyRating.GetTechnique(pendingDeduction));
+                    }
                 }
             }
             finally
@@ -319,6 +388,57 @@ namespace DataTypes
                 // Claude: Make sure an exception can't leave every future Deduction stuck in the queue
                 _isImplementingDeductions = false;
             }
+        }
+
+        // Claude: Used by the advanced techniques, which need to know whether each Deduction changed the Puzzle
+        // Claude: (so they can stop at the first one that did, or keep looking if it didn't)
+        private bool TryImplementDeduction(Deduction deduction)
+        {
+            bool previouslyUtilized = _deductionUtilized;
+            _deductionUtilized = false;
+
+            ImplementDeduction(deduction);
+
+            bool changeOccurred = _deductionUtilized;
+            _deductionUtilized |= previouslyUtilized;
+            return changeOccurred;
+        }
+
+        // Claude: Removes the Values each elimination names. Records exactly what was removed first, so the log matches what happened.
+        private bool ImplementDeduction_Elimination(EliminationDeduction eliminationDeduction)
+        {
+            eliminationDeduction.AppliedEliminations.Clear();
+
+            for (int eliminationIndex = 0; eliminationIndex < eliminationDeduction.Eliminations.Count; ++eliminationIndex)
+            {
+                Elimination elimination = eliminationDeduction.Eliminations[eliminationIndex];
+                Cell cell = elimination.Cell;
+
+                if (cell.IsSolved())
+                {
+                    continue;
+                }
+
+                int removedValues = cell.PossibleValues & elimination.Values;
+                if (removedValues != 0)
+                {
+                    eliminationDeduction.AppliedEliminations.Add(new Elimination(cell, removedValues));
+                }
+            }
+
+            if (eliminationDeduction.AppliedEliminations.Count == 0)
+            {
+                return false;
+            }
+
+            for (int eliminationIndex = 0; eliminationIndex < eliminationDeduction.AppliedEliminations.Count; ++eliminationIndex)
+            {
+                Elimination elimination = eliminationDeduction.AppliedEliminations[eliminationIndex];
+                elimination.Cell.SetAsOnlyPossibilities(~elimination.Values & Util.AllValuesMask);
+            }
+
+            LogDeduction(eliminationDeduction);
+            return true;
         }
 
         // Claude: The ImplementDeductions functions now handle one Deduction at a time instead of the whole List
@@ -493,6 +613,7 @@ namespace DataTypes
                     Cause.Area => $"as the only possibility within the {singleDeduction.AreaType}",
                     Cause.Cell => $"as the only possibility in the cell",
                     Cause.GroupResolution => $"as the last possibility left in its Group within the {singleDeduction.AreaType}", // Claude
+                    Cause.BruteForce => $"by trial and error (Brute Force), since no logical technique could make progress", // Claude
                     _ => null
                 };
 
@@ -536,6 +657,7 @@ namespace DataTypes
                 {
                     2 => "Pair",
                     3 => "Triplet",
+                    4 => "Quad", // Claude
                     _ => "Group"
                 };
 
@@ -546,6 +668,20 @@ namespace DataTypes
                 string area = $"within their shared {groupDeduction.AreaType}";
                 
                 log = $"{cause} {groupWord} {values} {locations} {area}";
+            }
+
+            // Claude: Advanced techniques describe their own pattern; this adds exactly what it removed
+            if (deduction is EliminationDeduction eliminationDeduction)
+            {
+                string[] removals = new string[eliminationDeduction.AppliedEliminations.Count];
+
+                for (int eliminationIndex = 0; eliminationIndex < removals.Length; ++eliminationIndex)
+                {
+                    Elimination elimination = eliminationDeduction.AppliedEliminations[eliminationIndex];
+                    removals[eliminationIndex] = $"{Util.MaskToString(elimination.Values)} from {GetLocationStringFromCell(elimination.Cell)}";
+                }
+
+                log = $"{eliminationDeduction.Description}, removing {string.Join("; ", removals)}";
             }
 
             // Claude: Added to the solve log instead of logged right away, colored by the kind of Deduction
@@ -564,6 +700,7 @@ namespace DataTypes
             PuzzleState.FindSingles => Util.SinglesLogColor,
             PuzzleState.FindPointers => Util.PointersLogColor,
             PuzzleState.GenerateGroups => Util.GroupsLogColor,
+            PuzzleState.BruteForce => Util.BruteForceLogColor, // Claude
             _ => Util.GeneralLogColor
         };
 
@@ -571,9 +708,11 @@ namespace DataTypes
         private static string GetLogColor(Deduction deduction) => deduction switch
         {
             SingleDeduction { Cause: Cause.GroupResolution } => Util.GroupResolutionLogColor,
+            SingleDeduction { Cause: Cause.BruteForce } => Util.BruteForceLogColor, // Claude
             SingleDeduction => Util.SinglesLogColor,
             PointerDeduction => Util.PointersLogColor,
             GroupDeduction => Util.GroupsLogColor,
+            EliminationDeduction eliminationDeduction => TechniqueDefinitions.GetLogColor(eliminationDeduction.Technique), // Claude: Colored by technique family
             _ => Util.GeneralLogColor
         };
 

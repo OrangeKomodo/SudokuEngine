@@ -187,6 +187,12 @@ namespace DataTypes
 
                 List<Cell> cells = GetCellsAtLocations(valueLocations);
 
+                // Claude: Solved Cells are left out of the List, so in a broken puzzle (two of the same Value in one Area) it can come up short
+                if (cells.Count != valueInstanceCount)
+                {
+                    continue;
+                }
+
                 AreaType intersector = AreaType.None;
 
                 // No need for another loop with so few possibilities
