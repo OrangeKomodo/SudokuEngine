@@ -18,7 +18,7 @@ public class CellComponent : MonoBehaviour
         CellText.text = "";
         CellText.color = Util.StarterCharColor;
         CellText.fontStyle = FontStyles.Normal;
-        UpdatePossibleValuesTexts(new bool[9]);
+        UpdatePossibleValuesTexts(0); // Claude: An empty bitmask
     }
 
     public void DisplayCell(Cell cell)
@@ -60,11 +60,12 @@ public class CellComponent : MonoBehaviour
         UpdatePossibleValuesTexts(cell.PossibleValues);
     }
 
-    private void UpdatePossibleValuesTexts(bool[] possibleValues)
+    // Claude: Takes the bitmask from Cell.PossibleValues now
+    private void UpdatePossibleValuesTexts(int possibleValues)
     {
-        for (int valueIndex = 0; valueIndex < possibleValues.Length; ++valueIndex)
+        for (int valueIndex = 0; valueIndex < PossibleValuesTexts.Length; ++valueIndex)
         {
-            PossibleValuesTexts[valueIndex].SetActive(possibleValues[valueIndex]);
+            PossibleValuesTexts[valueIndex].SetActive(Util.MaskContains(possibleValues, valueIndex));
         }
     }
     

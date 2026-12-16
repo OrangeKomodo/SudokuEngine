@@ -14,7 +14,7 @@ namespace DataTypes
 
         private int _uncertainCellCount;
 
-        private bool[] _solvedValues = new bool[] { false, false, false, false, false, false, false, false, false };
+        private int _solvedValues = 0; // Claude: Now a bitmask (see Util) instead of a bool[9]
     
         #endregion
     
@@ -82,7 +82,7 @@ namespace DataTypes
                 _cells[cellIndex].ObliterateValue(solvedValue);
             }
 
-            _solvedValues[(int)solvedValue - 1] = true;
+            _solvedValues |= Util.ValueToMask(solvedValue); // Claude
             --_uncertainCellCount;
         }
 
@@ -105,32 +105,36 @@ namespace DataTypes
             return changeOccurred;
         }
 
-        public bool MarkGroupedCells(List<Cell> groupedCells, bool[] values)
+        public bool MarkGroupedCells(List<Cell> groupedCells, int values)
         {
             bool changeOccurred = false;
+
+            // Claude: Calculate the inverse once, rather than once for every Cell (masked so only the 9 Value bits are kept)
+            int otherValues = ~values & Util.AllValuesMask;
 
             for (int cellIndex = 0; cellIndex < _cells.Length; ++cellIndex)
             {
                 Cell cell = _cells[cellIndex];
-                
+
                 if (cell.IsSolved())
                 {
                     continue;
                 }
-                
+
                 if (groupedCells.Contains(cell))
                 {
                     changeOccurred |= cell.SetAsOnlyPossibilities(values);
                     continue;
                 }
                 
-                changeOccurred |= cell.SetAsOnlyPossibilities(Util.BoolArrayNot(values));
+                changeOccurred |= cell.SetAsOnlyPossibilities(otherValues);
             }
 
             return changeOccurred;
         }
 
-        public void FindSinglesInArea(ref List<Deduction> deductions)
+        // Claude: The Find functions now take a callback instead of a List, so each Deduction is implemented the moment it's found
+        public void FindSinglesInArea(System.Action<Deduction> implementDeduction)
         {
             Index[] numberLocations = { Index.None, Index.None, Index.None, Index.None, Index.None, Index.None, Index.None, Index.None, Index.None };
 
@@ -145,7 +149,7 @@ namespace DataTypes
 
                 for (int numberIndex = 0; numberIndex < numberLocations.Length; ++numberIndex)
                 {
-                    if (cell.PossibleValues[numberIndex])
+                    if (Util.MaskContains(cell.PossibleValues, numberIndex)) // Claude: Bitmask check
                     {
                         numberLocations[numberIndex] = numberLocations[numberIndex] == Index.None ? (Index)cellIndex : Index.Multiple;
                     }
@@ -162,20 +166,21 @@ namespace DataTypes
                 Index positionOfSingle = numberLocations[numberIndex];
 
                 Deduction deduction = new SingleDeduction(Cells[(int)positionOfSingle], (Value)numberIndex + 1, _areaType, Cause.Area);
-                deductions.Add(deduction);
+                implementDeduction(deduction);
             }
         }
 
-        public void FindPointers(ref List<Deduction> deductions)
+        public void FindPointers(System.Action<Deduction> implementDeduction)
         {
             bool isTwoDArea = Is2DimensionalArea();
             
             for (Value value = Value.One; value <= Value.Nine; ++value)
             {
-                bool[] valueLocations = GetValueLocations(value);
-                int valueInstanceCount = Util.BoolArrayCount(valueLocations);
+                int valueLocations = GetValueLocations(value); // Claude: Locations are a bitmask now, one bit per Cell in the Area
+                int valueInstanceCount = Util.MaskCount(valueLocations);
 
-                if (valueInstanceCount > 3)
+                // Claude: Also skip 0 or 1 instances (solved or single Values), since they can't form a pointer and would only allocate a List for nothing
+                if (valueInstanceCount > 3 || valueInstanceCount < 2)
                 {
                     continue;
                 }
@@ -222,12 +227,12 @@ namespace DataTypes
                 if (intersector != AreaType.None)
                 {
                     Deduction deduction = new PointerDeduction(cells, value, _areaType, intersector, Cause.PointerGroup);
-                    deductions.Add(deduction);
+                    implementDeduction(deduction);
                 }
             }
         }
 
-        public void FindGroupsInArea(ref List<Deduction> deductions)
+        public void FindGroupsInArea(System.Action<Deduction> implementDeduction)
         {
             // This shouldn't ever be 1 when it hits here; that would mean that only one space is open in the Area, which would've been found already
             // It might be 0, though. And we might as well guard against the 1 case
@@ -239,13 +244,13 @@ namespace DataTypes
             // If there are only two or three uncertain cells, automatically make a group out of them
             if (_uncertainCellCount <= 3)
             {
-                CreateGroupFromRemainingCells(ref deductions);
+                CreateGroupFromRemainingCells(implementDeduction);
                 
                 return;
             }
 
-            FindNakedGroups(ref deductions);
-            FindHiddenGroups(ref deductions);
+            FindNakedGroups(implementDeduction);
+            FindHiddenGroups(implementDeduction);
         }
         
         #endregion
@@ -257,10 +262,10 @@ namespace DataTypes
             Obliterate(cell.CellValue);
         }
 
-        private void CreateGroupFromRemainingCells(ref List<Deduction> deductions)
+        private void CreateGroupFromRemainingCells(System.Action<Deduction> implementDeduction)
         {
             List<Cell> groupedCells = new List<Cell>();
-            bool[] cellGroupValues = { false, false, false, false, false, false, false, false, false };
+            int cellGroupValues = 0; // Claude: Bitmask of the Values found in the remaining Cells
 
             for (int cellIndex = 0; cellIndex < _cells.Length; ++cellIndex)
             {
@@ -272,14 +277,15 @@ namespace DataTypes
                 }
 
                 groupedCells.Add(cell);
-                cellGroupValues = Util.BoolArrayOr(cellGroupValues, cell.PossibleValues);
+                cellGroupValues |= cell.PossibleValues;
             }
                 
             Deduction deduction = new GroupDeduction(this, groupedCells, cellGroupValues, _areaType, Cause.ConstrainedGroup);
-            deductions.Add(deduction);
+            implementDeduction(deduction);
         }
 
-        private void FindNakedGroups(ref List<Deduction> deductions)
+        // Claude: Possibilities are bitmasks now, so combining Cells is a single | and counting is a table lookup
+        private void FindNakedGroups(System.Action<Deduction> implementDeduction)
         {
             // Goes from index 0 through 7 for the first Cell - Cell 8 will be compared with this first Cell
             for (int firstCellIndex = 0; firstCellIndex < _cells.Length - 1; ++firstCellIndex)
@@ -292,8 +298,8 @@ namespace DataTypes
                 }
                 
                 // Get first count
-                bool[] firstCellPossibilities = firstCell.PossibleValues;
-                int firstCount = Util.BoolArrayCount(firstCellPossibilities);
+                int firstCellPossibilities = firstCell.PossibleValues;
+                int firstCount = Util.MaskCount(firstCellPossibilities);
 
                 // We're only looking for pairs or triplets at this time
                 if (firstCount > 3)
@@ -312,9 +318,9 @@ namespace DataTypes
                     }
                     
                     // Get first and second combined count
-                    bool[] secondCellPossibilities = secondCell.PossibleValues;
-                    bool[] cellPairValues = Util.BoolArrayOr(firstCellPossibilities, secondCellPossibilities);
-                    int cellPairCount = Util.BoolArrayCount(cellPairValues);
+                    int secondCellPossibilities = secondCell.PossibleValues;
+                    int cellPairValues = firstCellPossibilities | secondCellPossibilities;
+                    int cellPairCount = Util.MaskCount(cellPairValues);
 
                     // If there are more than 3, we don't have a group here
                     if (cellPairCount > 3)
@@ -331,7 +337,7 @@ namespace DataTypes
                             secondCell
                         };
                         Deduction deduction = new GroupDeduction(this, groupedCells, cellPairValues, _areaType, Cause.NakedGroup);
-                        deductions.Add(deduction);
+                        implementDeduction(deduction);
 
                         break;
                     }
@@ -353,9 +359,9 @@ namespace DataTypes
                         }
                     
                         // Get first, second, and third combined count
-                        bool[] thirdCellPossibilities = thirdCell.PossibleValues;
-                        bool[] cellTripletValues = Util.BoolArrayOr(cellPairValues, thirdCellPossibilities);
-                        int cellTripletCount = Util.BoolArrayCount(cellTripletValues);
+                        int thirdCellPossibilities = thirdCell.PossibleValues;
+                        int cellTripletValues = cellPairValues | thirdCellPossibilities;
+                        int cellTripletCount = Util.MaskCount(cellTripletValues);
                         
                         // If there are only three possibilities between all cells, the triplet has been found
                         if (cellTripletCount == 3)
@@ -367,7 +373,7 @@ namespace DataTypes
                                 thirdCell
                             };
                             Deduction deduction = new GroupDeduction(this, groupedCells, cellTripletValues, _areaType, Cause.NakedGroup);
-                            deductions.Add(deduction);
+                            implementDeduction(deduction);
 
                             break;
                         }
@@ -376,32 +382,35 @@ namespace DataTypes
             }
         }
 
-        private void FindHiddenGroups(ref List<Deduction> deductions)
+        // Claude: Locations are bitmasks now (one bit per Cell), so combining Values is a single | and counting is a table lookup
+        private void FindHiddenGroups(System.Action<Deduction> implementDeduction)
         {
             // Get Value location map for the Area
-            Dictionary<Value, bool[]> valueLocationMap = new Dictionary<Value, bool[]>();
+            // Claude: An array indexed by Value is much quicker than a Dictionary, and solved Values are skipped using _solvedValues instead
+            int[] valueLocationMap = new int[9];
             for (Value value = Value.One; value <= Value.Nine; ++value)
             {
                 // Check if Value has already been solved within the Area
-                if (_solvedValues[(int)value - 1])
+                if ((_solvedValues & Util.ValueToMask(value)) != 0)
                 {
                     continue;
                 }
                 
-                valueLocationMap.Add(value, GetValueLocations(value));
+                valueLocationMap[(int)value - 1] = GetValueLocations(value);
             }
             
             // Goes One through Eight for the first Value - Nine will be compared with this first Value
             for (Value firstValue = Value.One; firstValue <= Value.Nine - 1; ++firstValue)
             {
                 // Check if Value has already been solved within the Area
-                if (!valueLocationMap.TryGetValue(firstValue, out var firstValueLocations))
+                int firstValueLocations = valueLocationMap[(int)firstValue - 1];
+                if ((_solvedValues & Util.ValueToMask(firstValue)) != 0)
                 {
                     continue;
                 }
 
                 // Get first count
-                int firstCount = Util.BoolArrayCount(firstValueLocations);
+                int firstCount = Util.MaskCount(firstValueLocations);
 
                 // We're looking for Values with only up to 3 instances
                 if (firstCount > 3)
@@ -413,14 +422,15 @@ namespace DataTypes
                 for (Value secondValue = firstValue + 1; secondValue <= Value.Nine; ++secondValue)
                 {
                     // Check if Value has already been solved within the Area
-                    if (!valueLocationMap.TryGetValue(secondValue, out var secondValueLocations))
+                    int secondValueLocations = valueLocationMap[(int)secondValue - 1];
+                    if ((_solvedValues & Util.ValueToMask(secondValue)) != 0)
                     {
                         continue;
                     }
                     
                     // Get first and second combined count
-                    bool[] valuePairLocations = Util.BoolArrayOr(firstValueLocations, secondValueLocations);
-                    int valuePairCount = Util.BoolArrayCount(valuePairLocations);
+                    int valuePairLocations = firstValueLocations | secondValueLocations;
+                    int valuePairCount = Util.MaskCount(valuePairLocations);
 
                     // If there are more than 3, we don't have a group here
                     if (valuePairCount > 3)
@@ -432,9 +442,9 @@ namespace DataTypes
                     if (valuePairCount == 2)
                     {
                         List<Cell> groupedCells = GetCellsAtLocations(valuePairLocations);
-                        bool[] groupedValues = GetValueList(firstValue, secondValue);
+                        int groupedValues = GetValueList(firstValue, secondValue);
                         Deduction deduction = new GroupDeduction(this, groupedCells, groupedValues, _areaType, Cause.HiddenGroup);
-                        deductions.Add(deduction);
+                        implementDeduction(deduction);
 
                         break;
                     }
@@ -449,22 +459,23 @@ namespace DataTypes
                     for (Value thirdValue = secondValue + 1; thirdValue <= Value.Nine; ++thirdValue)
                     {
                         // Check if Value has already been solved within the Area
-                        if (!valueLocationMap.TryGetValue(thirdValue, out var thirdValueLocations))
+                        int thirdValueLocations = valueLocationMap[(int)thirdValue - 1];
+                        if ((_solvedValues & Util.ValueToMask(thirdValue)) != 0)
                         {
                             continue;
                         }
                         
                         // Get first, second, and third combined count
-                        bool[] cellTripletLocations = Util.BoolArrayOr(valuePairLocations, thirdValueLocations);
-                        int cellTripletCount = Util.BoolArrayCount(cellTripletLocations);
+                        int cellTripletLocations = valuePairLocations | thirdValueLocations;
+                        int cellTripletCount = Util.MaskCount(cellTripletLocations);
                         
                         // If there are only three possibilities between all cells, the triplet has been found
                         if (cellTripletCount == 3)
                         {
                             List<Cell> groupedCells = GetCellsAtLocations(cellTripletLocations);
-                            bool[] groupedValues = GetValueList(firstValue, secondValue, thirdValue);
+                            int groupedValues = GetValueList(firstValue, secondValue, thirdValue);
                             Deduction deduction = new GroupDeduction(this, groupedCells, groupedValues, _areaType, Cause.HiddenGroup);
-                            deductions.Add(deduction);
+                            implementDeduction(deduction);
 
                             break;
                         }
@@ -473,39 +484,45 @@ namespace DataTypes
             }
         }
 
-        private bool[] GetValueLocations(Value value)
+        // Claude: Returns a bitmask with one bit per Cell in the Area that could hold the Value
+        private int GetValueLocations(Value value)
         {
-            bool[] output = { false, false, false, false, false, false, false, false, false };
-            int valueIndex = (int)value - 1;
+            int output = 0;
+            int valueMask = Util.ValueToMask(value);
 
             for (int cellIndex = 0; cellIndex < _cells.Length; ++cellIndex)
             {
-                output[cellIndex] = _cells[cellIndex].PossibleValues[valueIndex];
+                if ((_cells[cellIndex].PossibleValues & valueMask) != 0)
+                {
+                    output |= 1 << cellIndex;
+                }
             }
-            
+
             return output;
         }
 
-        private bool[] GetValueList(params Value[] values)
+        // Claude: Returns a bitmask of the Values
+        private int GetValueList(params Value[] values)
         {
-            bool[] output = { false, false, false, false, false, false, false, false, false };
-            
+            int output = 0;
+
             for (int valueIndex = 0; valueIndex < values.Length; ++valueIndex)
             {
                 Value value = values[valueIndex];
-                output[(int)value - 1] = true;
+                output |= Util.ValueToMask(value);
             }
-            
+
             return output;
         }
 
-        private List<Cell> GetCellsAtLocations(bool[] locations)
+        // Claude: Takes a location bitmask now
+        private List<Cell> GetCellsAtLocations(int locations)
         {
             List<Cell> output = new List<Cell>();
 
             for (int locationIndex = 0; locationIndex < _cells.Length; ++locationIndex)
             {
-                if (!locations[locationIndex])
+                if (!Util.MaskContains(locations, locationIndex))
                 {
                     continue;
                 }

@@ -11,9 +11,8 @@ namespace DataTypes
 
         private int _cellIndex = -1;
         private Value _cellValue = Value.None;
-        private bool[] _possibleValues = { true, true, true, true, true, true, true, true, true };
+        private int _possibleValues = Util.AllValuesMask; // Claude: Now a bitmask (see Util) instead of a bool[9]
         private CellState _state = CellState.Uncertain;
-        private GroupState _groupState = GroupState.Ungrouped;
     
         private CellArea _rowCellArea;
         private CellArea _columnCellArea;
@@ -25,9 +24,8 @@ namespace DataTypes
 
         public int CellIndex => _cellIndex;
         public Value CellValue => _cellValue;
-        public bool[] PossibleValues => _possibleValues;
+        public int PossibleValues => _possibleValues;
         public CellState State => _state;
-        public GroupState GroupState => _groupState;
 
         public int RowIndex => _rowCellArea.AreaIndex;
         public int ColumnIndex => _columnCellArea.AreaIndex;
@@ -59,77 +57,56 @@ namespace DataTypes
 
         public bool IsSolved() => _state == CellState.Starter || _state == CellState.Solved;
 
-        public void CheckIfOnlyOnePossibility(ref List<Deduction> deductions)
+        // Claude: Takes a callback instead of a List so the Deduction is implemented the moment it's found.
+        // Claude: The optional AreaType and Cause let a Group mark the Deduction as coming from its resolution.
+        public void CheckIfOnlyOnePossibility(Action<Deduction> implementDeduction, AreaType areaType = AreaType.Cell, Cause cause = Cause.Cell)
         {
             if (IsSolved())
             {
                 return;
             }
         
-            Value possibilityNumber = Value.None;
-        
-            for (int numberIndex = 0; numberIndex < _possibleValues.Length; ++numberIndex)
-            {
-                if (_possibleValues[numberIndex])
-                {
-                    possibilityNumber = possibilityNumber == Value.None ? (Value)(numberIndex + 1) : Value.Multiple;
-                }
-            }
-
-            if (possibilityNumber is Value.None or Value.Multiple)
+            // Claude: With a bitmask, this is just a count instead of a loop
+            if (Util.MaskCount(_possibleValues) != 1)
             {
                 return;
             }
-        
-            Deduction deduction = new SingleDeduction(this, possibilityNumber, AreaType.Cell, Cause.Cell);
-            deductions.Add(deduction);
+
+            Value possibilityNumber = Util.MaskToValue(_possibleValues);
+
+            Deduction deduction = new SingleDeduction(this, possibilityNumber, areaType, cause);
+            implementDeduction(deduction);
         }
 
         public bool ObliterateValue(Value obliteratedNumber)
         {
-            int numberIndex = (int)obliteratedNumber - 1;
+            int numberMask = Util.ValueToMask(obliteratedNumber); // Claude
 
             // If no change occurred, make that known
-            if (!_possibleValues[numberIndex])
+            if ((_possibleValues & numberMask) == 0)
             {
                 return false;
             }
-            
-            _possibleValues[numberIndex] = false;
+
+            _possibleValues &= ~numberMask;
             
             OnCellValueEliminated?.Invoke(this);
             return true;
         }
 
-        public bool SetAsOnlyPossibilities(bool[] newValues)
+        public bool SetAsOnlyPossibilities(int newValues)
         {
-            bool changeOccurred = false;
-            
-            for (int valueIndex = 0; valueIndex < _possibleValues.Length; ++valueIndex)
-            {
-                // If old value is already not possible, we don't care about it
-                if (!_possibleValues[valueIndex])
-                {
-                    continue;
-                }
-
-                // If old value is possible AND new value is still possible, we're not changing anything
-                if (newValues[valueIndex])
-                {
-                    continue;
-                }
-
-                // If old value is possible, and new value isn't, change the old value and mark it
-                changeOccurred = true;
-                _possibleValues[valueIndex] = false;
-            }
+            // Claude: Keep only the old values that are still possible in the new values, all at once
+            int remainingValues = _possibleValues & newValues;
 
             // If no change occurred, make that known
-            if (!changeOccurred)
+            if (remainingValues == _possibleValues)
             {
                 return false;
             }
-            
+
+            _possibleValues = remainingValues;
+
             OnCellValueEliminated?.Invoke(this);
             return true;
         }
@@ -138,7 +115,6 @@ namespace DataTypes
         {
             SetValue(starterNumber);
             _state = CellState.Starter;
-            _groupState = GroupState.Ungrouped;
             
             OnStarterValueSet?.Invoke(this);
         }
@@ -147,7 +123,6 @@ namespace DataTypes
         {
             SetValue(solvedNumber);
             _state = CellState.Solved;
-            _groupState = GroupState.Ungrouped;
 
             OnCellSolved?.Invoke(this);
         }
@@ -160,9 +135,8 @@ namespace DataTypes
             }
         
             _cellValue = Value.None;
-            _possibleValues = new bool[] { true, true, true, true, true, true, true, true, true };
+            _possibleValues = Util.AllValuesMask; // Claude
             _state = CellState.Uncertain;
-            _groupState = GroupState.Ungrouped;
         }
         
         #endregion
@@ -173,8 +147,7 @@ namespace DataTypes
         {
             _cellValue = number;
 
-            _possibleValues = new bool[] { false, false, false, false, false, false, false, false, false };
-            _possibleValues[(int)number - 1] = true;
+            _possibleValues = Util.ValueToMask(number); // Claude
         }
     
         #endregion

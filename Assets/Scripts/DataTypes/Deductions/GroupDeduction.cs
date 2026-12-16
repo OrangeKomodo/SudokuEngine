@@ -7,10 +7,10 @@ namespace DataTypes.Deductions
     {
         public CellArea CellArea;
         public List<Cell> Cells;
-        public bool[] GroupedValues;
+        public int GroupedValues; // Claude: Now a bitmask (see Util)
         public string GroupID;
         
-        public GroupDeduction(CellArea cellArea, List<Cell> cells, bool[] groupedValues, AreaType areaType, Cause cause)
+        public GroupDeduction(CellArea cellArea, List<Cell> cells, int groupedValues, AreaType areaType, Cause cause)
         {
             CellArea = cellArea;
             Cells = cells;

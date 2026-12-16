@@ -1,15 +1,15 @@
 
 namespace Definitions
 {
-    public enum AreaType
+    public enum PuzzleState
     {
-        Row,
-        Column,
-        Square,
-        Cell,
-        XWing,
-        Custom,
-        None
+        WaitToStart,
+        FindSingles,
+        FindPointers,
+        GenerateGroups,
+        FindXWings,
+        // ...
+        Finished
     }
 
     public enum CellState
@@ -22,8 +22,21 @@ namespace Definitions
 
     public enum GroupState
     {
-        Ungrouped,
-        Grouped
+        Uncertain,
+        OneCellRemaining,
+        ContainsHiddenSingle,
+        Resolved
+    }
+
+    public enum AreaType
+    {
+        Row,
+        Column,
+        Square,
+        Cell,
+        XWing,
+        Custom,
+        None
     }
 
     public enum Cause
@@ -34,7 +47,8 @@ namespace Definitions
         ConstrainedGroup,
         NakedGroup,
         HiddenGroup,
-        XWingGroup
+        XWingGroup,
+        GroupResolution // Claude: A Cell solved because its Group noticed it only had one possibility left
     }
 
     public enum Index

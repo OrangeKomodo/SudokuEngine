@@ -1,4 +1,3 @@
-using System;
 using System.Text;
 using UnityEngine;
 
@@ -10,68 +9,74 @@ namespace Definitions
         public static Color SolvedCharColor = new Color(0.4f, 0.4f, 0.4f, 1f);
         public static Color UncertainCharColor = new Color(0.8f, 0.8f, 0.8f, 1f);
 
-        private enum BoolOperation
+        // Claude: Colors for the solve log, one per kind of search (Unity's Console reads these as rich text)
+        public const string SinglesLogColor = "#3A9AD9";
+        public const string PointersLogColor = "#D9901A";
+        public const string GroupsLogColor = "#3AAA5C";
+        public const string GroupResolutionLogColor = "#B565D9";
+        public const string GeneralLogColor = "#8C8C8C";
+
+        // Claude: Possibilities, Values, and Locations are now stored as 9-bit masks instead of bool[9].
+        // Claude: Bit 0 is Value One (or the first Cell of an Area), up to bit 8 for Value Nine (or the ninth Cell).
+        // Claude: Or, And, and Not are just |, &, and ~ now, so their bool[] versions were removed.
+        public const int AllValuesMask = 0b111111111;
+
+        // Claude: Lookup table for the number of bits set in every possible mask, so counting is a single read
+        private static readonly int[] MaskCounts = CreateMaskCounts();
+
+        private static int[] CreateMaskCounts()
         {
-            And,
-            Or,
-            Xor,
-            Not
-        }
+            int[] counts = new int[AllValuesMask + 1];
 
-        public static bool[] BoolArrayAnd(bool[] arrayA, bool[] arrayB) => PerformBoolArrayOperation(BoolOperation.And, arrayA, arrayB);
-        public static bool[] BoolArrayOr(bool[] arrayA, bool[] arrayB) => PerformBoolArrayOperation(BoolOperation.Or, arrayA, arrayB);
-        public static bool[] BoolArrayXor(bool[] arrayA, bool[] arrayB) => PerformBoolArrayOperation(BoolOperation.And, arrayA, arrayB);
-        public static bool[] BoolArrayNot(bool[] arrayA) => PerformBoolArrayOperation(BoolOperation.Not, arrayA);
-
-        private static bool[] PerformBoolArrayOperation(BoolOperation operation, bool[] arrayA, bool[] arrayB = null)
-        {
-            int outputLength = arrayB == null ? arrayA.Length : Mathf.Min(arrayA.Length, arrayB.Length);
-            bool[] output = new bool[outputLength];
-
-            for (int arrayIndex = 0; arrayIndex < outputLength; ++arrayIndex)
+            for (int mask = 1; mask <= AllValuesMask; ++mask)
             {
-                output[arrayIndex] = operation switch
-                {
-                    BoolOperation.And => arrayA[arrayIndex] & arrayB[arrayIndex],
-                    BoolOperation.Or => arrayA[arrayIndex] | arrayB[arrayIndex],
-                    BoolOperation.Xor => arrayA[arrayIndex] ^ arrayB[arrayIndex],
-                    BoolOperation.Not => !arrayA[arrayIndex],
-                    _ => throw new ArgumentOutOfRangeException(nameof(operation), operation, null)
-                };
+                counts[mask] = counts[mask >> 1] + (mask & 1);
             }
 
-            return output;
+            return counts;
         }
 
-        public static int BoolArrayCount(bool[] array)
-        {
-            int count = 0;
+        public static int ValueToMask(Value value) => 1 << ((int)value - 1);
+        
+        public static bool MaskContains(int mask, int bitIndex) => (mask & (1 << bitIndex)) != 0;
 
-            for (int arrayIndex = 0; arrayIndex < array.Length; ++arrayIndex)
+        // Claude: Replaces BoolArrayCount
+        public static int MaskCount(int mask) => MaskCounts[mask & AllValuesMask];
+
+        // Claude: Returns the Value of the lowest bit in the mask, or Value.None if it's empty
+        public static Value MaskToValue(int mask)
+        {
+            for (int bitIndex = 0; bitIndex < 9; ++bitIndex)
             {
-                if (array[arrayIndex])
+                if (MaskContains(mask, bitIndex))
                 {
-                    ++count;
+                    return (Value)(bitIndex + 1);
                 }
             }
 
-            return count;
+            return Value.None;
         }
 
-        public static string BoolArrayToString(bool[] array, string separator = ", ")
+        // Claude: Replaces BoolArrayToString
+        public static string MaskToString(int mask, string separator = ", ")
         {
             StringBuilder stringBuilder = new StringBuilder();
 
-            for (int arrayIndex = 0; arrayIndex < array.Length; ++arrayIndex)
+            for (int bitIndex = 0; bitIndex < 9; ++bitIndex)
             {
-                if (array[arrayIndex])
+                if (MaskContains(mask, bitIndex))
                 {
-                    stringBuilder.Append(arrayIndex + 1);
+                    stringBuilder.Append(bitIndex + 1);
                     stringBuilder.Append(separator);
                 }
             }
             
-            stringBuilder.Remove(stringBuilder.Length - separator.Length, separator.Length);
+            // Claude: Guard against an empty mask, which would've made Remove throw
+            if (stringBuilder.Length >= separator.Length)
+            {
+                stringBuilder.Remove(stringBuilder.Length - separator.Length, separator.Length);
+            }
+            
             return stringBuilder.ToString();
         }
     }

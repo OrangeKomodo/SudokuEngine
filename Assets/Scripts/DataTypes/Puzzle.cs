@@ -9,21 +9,6 @@ namespace DataTypes
 {
     public class Puzzle
     {
-        #region State Machine
-
-        public enum PuzzleState
-        {
-            WaitToStart,
-            FindSingles,
-            FindPointers,
-            GenerateGroups,
-            FindXWings,
-            // ...
-            ResolveGroups,
-            Finished
-        }
-        
-        #endregion
         
         #region Private Variables
 
@@ -35,10 +20,14 @@ namespace DataTypes
     
         // Runtime variables
         private PuzzleState _state = PuzzleState.WaitToStart;
-        private List<Deduction> _deductions = new List<Deduction>();
+        private Queue<Deduction> _pendingDeductions = new Queue<Deduction>(); // Claude: Replaces the Deduction List. Only holds Deductions set off while another is being implemented
+        private bool _isImplementingDeductions = false; // Claude: True while a Deduction is being implemented, so new ones wait their turn
+        private bool _deductionUtilized = false; // Claude: Whether any Deduction changed the Puzzle during the current search
+        private Action<Deduction> _implementDeduction; // Claude: Cached so a new delegate isn't allocated every time it's passed to a Find function
         private Dictionary<string, Group> _groups = new Dictionary<string, Group>(); // This will be something more later
         private Dictionary<string, bool> _pointers = new Dictionary<string, bool>(); // This will be something more later
         private int _stepCount = 0;
+        private StringBuilder _solveLog = new StringBuilder(); // Claude: Collects the whole solve so it can be sent to the Console in one Debug.Log
     
         #endregion
     
@@ -73,6 +62,9 @@ namespace DataTypes
 
         private void CreateStandardPuzzle()
         {
+            // Claude: Both constructors come through here, so this is the one place to set it
+            _implementDeduction = ImplementDeduction;
+
             // Populate the 9 row, column, and square areas
             for (int areaIndex = 0; areaIndex < 9; ++areaIndex)
             {
@@ -130,10 +122,12 @@ namespace DataTypes
         public bool SolvePuzzle()
         {
             int passCount = 0;
-            
+            _solveLog.Clear(); // Claude
+
             do
             {
-                Debug.Log($"Solve Pass: {++passCount}");
+                // Claude: Added to the solve log instead of logged right away, colored by what this pass is searching for
+                AppendToSolveLog($"Solve Pass: {++passCount} ({_state})", GetLogColor(_state));
 
                 switch (_state)
                 {
@@ -151,13 +145,13 @@ namespace DataTypes
                         break;
                     case PuzzleState.FindXWings:
                         break;
-                    case PuzzleState.ResolveGroups:
-                        break;
                     case PuzzleState.Finished:
                         break;
                     default:
                         throw new ArgumentOutOfRangeException();
                 }
+
+                // Claude: Removed the ResolveGroups pass, since Groups now resolve themselves the moment one of their Cells changes
 
                 if (CheckSolved())
                 {
@@ -166,60 +160,56 @@ namespace DataTypes
 
             } while (_state != PuzzleState.Finished && passCount < 100);
 
+            // Claude: Send the whole solve to the Console at once. The first line is a summary, since that's what the Console's list shows
+            bool isSolved = CheckSolved();
+            Debug.Log($"Puzzle {(isSolved ? "Solved" : "Unsolved")}: {_stepCount} steps over {passCount} passes\n{_solveLog}");
+
             if (passCount >= 100)
             {
                 Debug.LogError("Infinite Loop Detected. This should not happen!");
             }
-        
+
             return _state == PuzzleState.Finished;
         }
 
         private void SolvePuzzle_FindSingles()
         {
+            // Claude: Deductions are implemented as they're found now, so this just tracks whether any were
+            _deductionUtilized = false;
+
             // Check 2D areas for single instances of Values
             for (int tdaIndex = 0; tdaIndex < _twoDimensionalAreas.Length; ++tdaIndex)
             {
-                _twoDimensionalAreas[tdaIndex].FindSinglesInArea(ref _deductions);
+                _twoDimensionalAreas[tdaIndex].FindSinglesInArea(_implementDeduction);
             }
 
-            if (ImplementDeductions_Singles())
-            {
-                return;
-            }
-            
+            // Claude: Removed the early returns between each search. Everything found has already been implemented,
+            // Claude: so the next search works with up-to-date information and there's no need to start the pass over.
+
             // Check rows for single instances of Values
             for (int rowIndex = 0; rowIndex < _rows.Length; ++rowIndex)
             {
-                _rows[rowIndex].FindSinglesInArea(ref _deductions);
+                _rows[rowIndex].FindSinglesInArea(_implementDeduction);
             }
 
-            if (ImplementDeductions_Singles())
-            {
-                return;
-            }
-            
             // Check columns for single instances of Values
             for (int columnIndex = 0; columnIndex < _columns.Length; ++columnIndex)
             {
-                _columns[columnIndex].FindSinglesInArea(ref _deductions);
+                _columns[columnIndex].FindSinglesInArea(_implementDeduction);
             }
 
-            if (ImplementDeductions_Singles())
-            {
-                return;
-            }
-            
             // Check for cells with only one possible Value
             for (int cellIndex = 0; cellIndex < _cells.Length; ++cellIndex)
             {
-                _cells[cellIndex].CheckIfOnlyOnePossibility(ref _deductions);
+                _cells[cellIndex].CheckIfOnlyOnePossibility(_implementDeduction);
             }
 
-            if (ImplementDeductions_Singles())
+            // Claude: If at least one deduction was made, run the singles again
+            if (_deductionUtilized)
             {
                 return;
             }
-            
+
             // If deductions could NOT be found, move on to the next method
             _state = PuzzleState.FindPointers;
         }
@@ -229,21 +219,23 @@ namespace DataTypes
             // Find Pointer Formations
             // These are when all possibilities for a Value within an Area are also within a conjoining Area,
             // meaning that Value is not possible anywhere else within the conjoined Area.
+            _deductionUtilized = false; // Claude
+
             for (int tdaIndex = 0; tdaIndex < _twoDimensionalAreas.Length; ++tdaIndex)
             {
-                _twoDimensionalAreas[tdaIndex].FindPointers(ref _deductions);
+                _twoDimensionalAreas[tdaIndex].FindPointers(_implementDeduction);
             }
             for (int rowIndex = 0; rowIndex < _rows.Length; ++rowIndex)
             {
-                _rows[rowIndex].FindPointers(ref _deductions);
+                _rows[rowIndex].FindPointers(_implementDeduction);
             }
             for (int columnIndex = 0; columnIndex < _columns.Length; ++columnIndex)
             {
-                _columns[columnIndex].FindPointers(ref _deductions);
+                _columns[columnIndex].FindPointers(_implementDeduction);
             }
 
             // If at least one actionable deduction could be found, go back to basics
-            if (ImplementDeductions_Pointers())
+            if (_deductionUtilized) // Claude: Already implemented as they were found
             {
                 _state = PuzzleState.FindSingles;
                 return;
@@ -256,21 +248,23 @@ namespace DataTypes
         private void SolvePuzzle_GenerateGroups()
         {
             // Create Groups
+            _deductionUtilized = false; // Claude
+
             for (int tdaIndex = 0; tdaIndex < _twoDimensionalAreas.Length; ++tdaIndex)
             {
-                _twoDimensionalAreas[tdaIndex].FindGroupsInArea(ref _deductions);
+                _twoDimensionalAreas[tdaIndex].FindGroupsInArea(_implementDeduction);
             }
             for (int rowIndex = 0; rowIndex < _rows.Length; ++rowIndex)
             {
-                _rows[rowIndex].FindGroupsInArea(ref _deductions);
+                _rows[rowIndex].FindGroupsInArea(_implementDeduction);
             }
             for (int columnIndex = 0; columnIndex < _columns.Length; ++columnIndex)
             {
-                _columns[columnIndex].FindGroupsInArea(ref _deductions);
+                _columns[columnIndex].FindGroupsInArea(_implementDeduction);
             }
 
             // If at least one actionable deduction could be found, go back to basics
-            if (ImplementDeductions_Groups())
+            if (_deductionUtilized) // Claude: Already implemented as they were found
             {
                 _state = PuzzleState.FindSingles;
                 return;
@@ -278,128 +272,148 @@ namespace DataTypes
             
             // If no deductions could be found, move on to the next method
             //_state = PuzzleState.FindXWings;
-            
-            // TEMP: This just finishes the puzzle if nothing can be found
             _state = PuzzleState.Finished;
         }
-        
+
+        // Claude: Removed SolvePuzzle_ResolveGroups(). Groups resolve themselves through ImplementDeduction now.
+        // Claude: (It also always set the state to Finished at the end, which would have stopped the solve early whenever a Group existed.)
+
         #endregion
         
         #region Implement Deductions Functions
 
-        private bool ImplementDeductions_Singles()
+        // Claude: Every Find function hands its Deductions here the moment they're found.
+        // Claude: Implementing one can set off others (like a Group resolving one of its Cells). Those get queued and implemented
+        // Claude: once the current one has been logged, so every log entry comes after the one that caused it.
+        private void ImplementDeduction(Deduction deduction)
         {
-            if (_deductions.Count == 0)
+            _pendingDeductions.Enqueue(deduction);
+
+            // Claude: If we're already implementing, the loop below will get to this one
+            if (_isImplementingDeductions)
+            {
+                return;
+            }
+
+            _isImplementingDeductions = true;
+
+            try
+            {
+                while (_pendingDeductions.Count > 0)
+                {
+                    Deduction pendingDeduction = _pendingDeductions.Dequeue();
+
+                    bool changeOccurred = pendingDeduction switch
+                    {
+                        SingleDeduction singleDeduction => ImplementDeduction_Single(singleDeduction),
+                        PointerDeduction pointerDeduction => ImplementDeduction_Pointer(pointerDeduction),
+                        GroupDeduction groupDeduction => ImplementDeduction_Group(groupDeduction),
+                        _ => throw new ArgumentOutOfRangeException()
+                    };
+
+                    _deductionUtilized |= changeOccurred;
+                }
+            }
+            finally
+            {
+                // Claude: Make sure an exception can't leave every future Deduction stuck in the queue
+                _isImplementingDeductions = false;
+            }
+        }
+
+        // Claude: The ImplementDeductions functions now handle one Deduction at a time instead of the whole List
+        private bool ImplementDeduction_Single(SingleDeduction singleDeduction)
+        {
+            // Claude: The Cell may have been solved since this was found (e.g. by a Group), so don't solve or log it twice
+            if (singleDeduction.Cell.IsSolved())
             {
                 return false;
             }
 
-            for (int deductionIndex = 0; deductionIndex < _deductions.Count; ++deductionIndex)
-            {
-                Deduction deduction = _deductions[deductionIndex];
-                
-                if (deduction is not SingleDeduction singleDeduction)
-                {
-                    throw new NullReferenceException("Somehow the single deduction is not a SingleDeduction");
-                }
-                
-                singleDeduction.Cell.SetSolvedValue(singleDeduction.SolvedValue);
-                LogDeduction(deduction);
-            }
+            singleDeduction.Cell.SetSolvedValue(singleDeduction.SolvedValue);
+            LogDeduction(singleDeduction);
 
-            _deductions.Clear();
             return true;
         }
 
-        private bool ImplementDeductions_Pointers()
+        private bool ImplementDeduction_Pointer(PointerDeduction pointerDeduction)
         {
-            if (_deductions.Count == 0)
+            if (_pointers.ContainsKey(pointerDeduction.PointerID))
             {
                 return false;
             }
+            
+            _pointers.Add(pointerDeduction.PointerID, true);
 
-            bool deductionUtilized = false;
-
-            for (int deductionIndex = 0; deductionIndex < _deductions.Count; ++deductionIndex)
+            Cell pointingCell = pointerDeduction.Cells[0];
+            CellArea pointedToCellArea = pointerDeduction.IntersectorAreaType switch
             {
-                Deduction deduction = _deductions[deductionIndex];
+                AreaType.Square => pointingCell.TwoDimensionalCellArea,
+                AreaType.Custom => pointingCell.TwoDimensionalCellArea,
+                AreaType.Row => pointingCell.RowCellArea,
+                AreaType.Column => pointingCell.ColumnCellArea,
+                _ => throw new ArgumentOutOfRangeException()
+            };
+                    
+            bool changeOccurred = pointedToCellArea.MarkPointedToCells(pointerDeduction.Cells, pointerDeduction.PointerValue);
 
-                if (deduction is not PointerDeduction pointerDeduction)
-                {
-                    throw new NullReferenceException("Somehow the pointer deduction is not a PointerDeduction");
-                }
-
-                if (_pointers.ContainsKey(pointerDeduction.PointerID))
-                {
-                    continue;
-                }
-                
-                _pointers.Add(pointerDeduction.PointerID, true);
-
-                Cell pointingCell = pointerDeduction.Cells[0];
-                CellArea pointedToCellArea = pointerDeduction.IntersectorAreaType switch
-                {
-                    AreaType.Square => pointingCell.TwoDimensionalCellArea,
-                    AreaType.Custom => pointingCell.TwoDimensionalCellArea,
-                    AreaType.Row => pointingCell.RowCellArea,
-                    AreaType.Column => pointingCell.ColumnCellArea,
-                    _ => throw new ArgumentOutOfRangeException()
-                };
-                        
-                bool changeOccurred = pointedToCellArea.MarkPointedToCells(pointerDeduction.Cells, pointerDeduction.PointerValue);
-
-                if (!changeOccurred)
-                {
-                    continue;
-                }
-                
-                LogDeduction(deduction);
-                deductionUtilized = true;
+            if (!changeOccurred)
+            {
+                return false;
             }
-
-            _deductions.Clear();
-            return deductionUtilized;
+            
+            LogDeduction(pointerDeduction);
+            return true;
         }
 
-        private bool ImplementDeductions_Groups()
+        private bool ImplementDeduction_Group(GroupDeduction groupDeduction)
         {
-            if (_deductions.Count == 0)
+            if (_groups.ContainsKey(groupDeduction.GroupID))
             {
                 return false;
             }
 
-            bool deductionUtilized = false;
-        
-            for (int deductionIndex = 0; deductionIndex < _deductions.Count; ++deductionIndex)
+            // Claude: The Area may have changed since its search started (earlier Deductions get implemented mid-search now),
+            // Claude: so make sure the Group still holds before using it
+            if (!IsGroupStillValid(groupDeduction))
             {
-                Deduction deduction = _deductions[deductionIndex];
-                
-                if (deduction is not GroupDeduction groupDeduction)
-                {
-                    throw new NullReferenceException("Somehow the group deduction is not a GroupDeduction");
-                }
-
-                if (_groups.ContainsKey(groupDeduction.GroupID))
-                {
-                    continue;
-                }
-                
-                Group newGroup = new Group(groupDeduction.Cells);
-                _groups.Add(groupDeduction.GroupID, newGroup);
-
-                bool changeOccurred = groupDeduction.CellArea.MarkGroupedCells(groupDeduction.Cells, groupDeduction.GroupedValues);
-
-                if (!changeOccurred)
-                {
-                    continue;
-                }
-
-                LogDeduction(deduction);
-                deductionUtilized = true;
+                return false;
             }
-        
-            _deductions.Clear();
-            return deductionUtilized;
+            
+            // Claude: The Group now gets its AreaType for logging, and a way to implement its own resolutions
+            Group newGroup = new Group(groupDeduction.Cells, groupDeduction.AreaType, _implementDeduction);
+            _groups.Add(groupDeduction.GroupID, newGroup);
+
+            bool changeOccurred = groupDeduction.CellArea.MarkGroupedCells(groupDeduction.Cells, groupDeduction.GroupedValues);
+
+            if (!changeOccurred)
+            {
+                return false;
+            }
+
+            LogDeduction(groupDeduction);
+            return true;
+        }
+
+        // Claude: A Group is only valid if none of its Cells are solved and it has exactly as many Values as Cells
+        private bool IsGroupStillValid(GroupDeduction groupDeduction)
+        {
+            List<Cell> cells = groupDeduction.Cells;
+
+            if (cells.Count < 2 || cells.Count != Util.MaskCount(groupDeduction.GroupedValues))
+            {
+                return false;
+            }
+
+            for (int cellIndex = 0; cellIndex < cells.Count; ++cellIndex)
+            {
+                if (cells[cellIndex].IsSolved())
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
         
         #endregion
@@ -478,6 +492,7 @@ namespace DataTypes
                 {
                     Cause.Area => $"as the only possibility within the {singleDeduction.AreaType}",
                     Cause.Cell => $"as the only possibility in the cell",
+                    Cause.GroupResolution => $"as the last possibility left in its Group within the {singleDeduction.AreaType}", // Claude
                     _ => null
                 };
 
@@ -524,7 +539,7 @@ namespace DataTypes
                     _ => "Group"
                 };
 
-                string values = $"involving values {Util.BoolArrayToString(groupDeduction.GroupedValues)}";
+                string values = $"involving values {Util.MaskToString(groupDeduction.GroupedValues)}";
                 
                 string locations = $"was found at locations {GetLocationStringFromCells(groupDeduction.Cells)}";
 
@@ -533,8 +548,34 @@ namespace DataTypes
                 log = $"{cause} {groupWord} {values} {locations} {area}";
             }
 
-            Debug.Log($"{++_stepCount}. {log}");
+            // Claude: Added to the solve log instead of logged right away, colored by the kind of Deduction
+            AppendToSolveLog($"{++_stepCount}. {log}", GetLogColor(deduction));
         }
+
+        // Claude: Each line gets its own Unity rich text color tag, so the colors still work with everything in one message
+        private void AppendToSolveLog(string log, string color)
+        {
+            _solveLog.Append("<color=").Append(color).Append('>').Append(log).Append("</color>\n");
+        }
+
+        // Claude: The color for what a Solve Pass is searching for
+        private static string GetLogColor(PuzzleState state) => state switch
+        {
+            PuzzleState.FindSingles => Util.SinglesLogColor,
+            PuzzleState.FindPointers => Util.PointersLogColor,
+            PuzzleState.GenerateGroups => Util.GroupsLogColor,
+            _ => Util.GeneralLogColor
+        };
+
+        // Claude: The color for the search that found a Deduction. Group resolutions get their own, since they're set off rather than searched for
+        private static string GetLogColor(Deduction deduction) => deduction switch
+        {
+            SingleDeduction { Cause: Cause.GroupResolution } => Util.GroupResolutionLogColor,
+            SingleDeduction => Util.SinglesLogColor,
+            PointerDeduction => Util.PointersLogColor,
+            GroupDeduction => Util.GroupsLogColor,
+            _ => Util.GeneralLogColor
+        };
 
         private string GetLocationStringFromCell(Cell cell) => $"({cell.RowIndex}, {cell.ColumnIndex})";
         
